@@ -1,0 +1,48 @@
+name: Publish Daftar Elbeit 1.1
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/publish-1.1.yml"]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      FILE_ID: 1G70KpWHdlpXpYwVriqdilNwlXWJMv5hD
+      PAGE: 9cd9353a63a122be673b9bcc01981730eb646ea12438da218be07815a33d808f
+      CERT: 36812d9106f64036a6abbdef04677d85b710ea2b1739d71bf643a5264ebd371c
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the app file
+        run: curl -fL --retry 3 -o DaftarElbeit.apk "https://drive.usercontent.google.com/download?id=$FILE_ID&export=download&confirm=t"
+      - name: Check it before anything is published
+        run: |
+          set -euo pipefail
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          sha256sum DaftarElbeit.apk; ls -l DaftarElbeit.apk
+          "$BT/aapt2" dump badging DaftarElbeit.apk > badging.txt
+          grep -E "^package|uses-permission" badging.txt
+          grep -q "name='com.amroegypt.daftarelbeit' versionCode='2' versionName='1.1'" badging.txt
+          grep -o "uses-permission: name='[^']*'" badging.txt | cut -d"'" -f2 | sort > perms.txt
+          cat > ok.txt <<'P'
+          android.permission.INTERNET
+          android.permission.POST_NOTIFICATIONS
+          android.permission.RECEIVE_BOOT_COMPLETED
+          com.amroegypt.daftarelbeit.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+          P
+          if comm -23 perms.txt <(sed 's/^ *//' ok.txt | sort) | grep .; then echo "Unexpected permission"; exit 1; fi
+          echo "$PAGE  -" > page.sum
+          unzip -p DaftarElbeit.apk assets/index.html | sha256sum -c page.sum
+          "$BT/apksigner" verify --print-certs DaftarElbeit.apk | tee certs.txt
+          grep -q "$CERT" certs.txt
+          mkdir x && unzip -q DaftarElbeit.apk -d x && ! grep -rlaE "PRIVATE KEY|AIza[0-9A-Za-z_-]{35}" x
+      - name: Publish it
+        run: gh release create v1.1 DaftarElbeit.apk --repo "$GITHUB_REPOSITORY" --target main --title "دفتر البيت 1.1" --notes "تنبيه لما تنزل نسخة جديدة" --latest
+      - name: Tell the app about the new version
+        run: |
+          echo '{"code": 2, "name": "1.1"}' > version.json
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add version.json && git commit -m "Version 1.1" && git push
