@@ -1,0 +1,74 @@
+name: Publish Daftar Elbeit 1.0
+on:
+  workflow_dispatch:
+  push:
+    paths: [".github/workflows/publish-1.0.yml"]
+permissions:
+  contents: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    env:
+      FILE_ID: 1C-DlRv601LS565-sgqDHNTH0sYOHmyQW
+      PAGE: 22abad36edafc71b208bc68c026c99b41056542710ab58ee534c19dbffbe02fb
+      GH_TOKEN: ${{ github.token }}
+      TZ: Africa/Cairo
+    steps:
+      - uses: actions/checkout@v4
+      - name: Get the app file
+        run: curl -fL --retry 3 -o DaftarElbeit.apk "https://drive.usercontent.google.com/download?id=$FILE_ID&export=download&confirm=t"
+      - name: Check it before anything is published
+        run: |
+          set -euo pipefail
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          sha256sum DaftarElbeit.apk; ls -l DaftarElbeit.apk
+          "$BT/aapt2" dump badging DaftarElbeit.apk > badging.txt
+          grep -E "^package|dkVersion|uses-permission|application-label:|debuggable" badging.txt || true
+          grep -q "name='com.amroegypt.daftarelbeit' versionCode='1' versionName='1.0'" badging.txt
+          grep -o "uses-permission: name='[^']*'" badging.txt | cut -d"'" -f2 | sort > perms.txt
+          cat > ok.txt <<'P'
+          android.permission.INTERNET
+          android.permission.POST_NOTIFICATIONS
+          android.permission.RECEIVE_BOOT_COMPLETED
+          com.amroegypt.daftarelbeit.DYNAMIC_RECEIVER_NOT_EXPORTED_PERMISSION
+          P
+          if comm -23 perms.txt <(sed 's/^ *//' ok.txt | sort) | grep .; then echo "Unexpected permission"; exit 1; fi
+          unzip -p DaftarElbeit.apk assets/index.html | sha256sum
+          echo "$PAGE  -" > page.sum
+          unzip -p DaftarElbeit.apk assets/index.html | sha256sum -c page.sum
+          "$BT/apksigner" verify --print-certs DaftarElbeit.apk
+          unzip -l DaftarElbeit.apk | grep -iE "keystore|\.jks|\.b64|\.env|\.pem" && exit 1 || true
+          mkdir x && unzip -q DaftarElbeit.apk -d x && ! grep -rlaE "PRIVATE KEY|AIza[0-9A-Za-z_-]{35}" x
+      - name: Take the pictures for the blog
+        run: |
+          set -euo pipefail
+          sudo apt-get update -q && sudo apt-get install -yq fonts-noto-color-emoji
+          pip install -q playwright pillow && playwright install --with-deps chromium
+          mkdir -p img shots
+          cat > shots/s.py <<'P'
+          from playwright.sync_api import sync_playwright
+          from PIL import Image
+          import os
+          with sync_playwright() as p:
+              g = p.chromium.launch().new_page(viewport={"width": 390, "height": 800}, device_scale_factor=2)
+              g.goto("file://" + os.path.abspath("x/assets/index.html"))
+              g.click("[data-a=demo]")
+              def s(name):
+                  g.evaluate("document.fonts.ready")
+                  g.wait_for_timeout(1500)
+                  g.evaluate("document.querySelector('#to').classList.remove('on')")
+                  g.screenshot(path=f"shots/{name}.png")
+                  Image.open(f"shots/{name}.png").convert("RGB").resize((585, 1200), 1).save(f"img/{name}.jpg", quality=86)
+              s("1-home")
+              g.click("nav [data-i=buy]"); s("2-items")
+              g.click('main [data-a=list][data-i="0"]'); g.click('.row:has-text("مفرومة")'); g.click('.chip:has-text("نص") >> nth=0'); s("3-half-kilo")
+              g.click("[data-a=x]"); g.click("nav [data-i=sum]"); s("4-account")
+              g.click("[data-a=in]"); s("5-whatsapp")
+              g.click("[data-a=x]"); g.click("nav [data-i=more]"); s("6-more")
+          P
+          python shots/s.py
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add img && git commit -m "Add app pictures" && git push
+      - name: Publish it
+        run: gh release create v1.0 DaftarElbeit.apk --repo "$GITHUB_REPOSITORY" --target main --title "دفتر البيت 1.0" --notes "دفتر البيت لأجهزة أندرويد، إصدار 1.0" --latest
